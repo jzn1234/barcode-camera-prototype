@@ -14,8 +14,8 @@
   const el = id => document.getElementById(id);
   const status = message => { el('status').textContent = message; };
   const codes = [];
-  let held = '', sending = false, audio;
-  let session, activation = 'waiting', pageHidden = false, disconnected = false, selectedDevice = '';
+  let held = '', sending = false, acknowledged = false, sentCount = 0, audio;
+  let session, activation = 'waiting', pageHidden = false, disconnected = false, selectedDevice = '', allowHD = true;
 
   function validJan(code) {
     if (typeof code !== 'string' || !/^(?:\d{8}|\d{13})$/.test(code)) return false;
@@ -23,11 +23,17 @@
   }
 
   function render() {
-    el('count').textContent = codes.length + ' 個';
+    el('count').textContent = (acknowledged ? sentCount : codes.length) + ' 個';
     el('edit').hidden = sending || !codes.length;
     el('more').disabled = codes.length >= 100;
-    el('send').hidden = !codes.length;
-    el('send').textContent = sending ? '登録内容を再送' : '登録内容を確認（' + codes.length + '個）';
+    el('finishBar').hidden = !codes.length && !acknowledged;
+    el('send').hidden = !codes.length || acknowledged;
+    el('continue').hidden = sending || !codes.length || codes.length >= 100;
+    el('closeTab').hidden = !acknowledged;
+    el('batchStatus').textContent = acknowledged ? sentCount + '個を送信済み・登録画面で確定してください（未登録）'
+      : '読み取り ' + codes.length + '個・まだ未登録';
+    el('send').textContent = sending ? '読み取り内容を再送（' + codes.length + '個）'
+      : '終了して登録画面へ（' + codes.length + '個）';
   }
 
   function add(code) {
@@ -37,7 +43,7 @@
     el('list').prepend(row);
     codes.push(code);
     render();
-    status(codes.length === 100 ? '100個読み取り済み（未登録）。登録内容を確認してください。' : code + ' を読み取りました（未登録）。');
+    status(codes.length === 100 ? '100個読み取り済み（未登録）。終了して登録画面へ進んでください。' : code + ' を読み取りました。続けてかざすか、終了して登録画面へ進んでください。');
     if (audio?.state === 'running') {
       const tone = audio.createOscillator(), gain = audio.createGain();
       tone.frequency.value = 880;
@@ -48,6 +54,11 @@
     }
   }
 
+  el('continue').onclick = () => {
+    if (sending || !codes.length || codes.length >= 100) return;
+    status('次のバーコードをかざしてください。読み取り済みの商品はまだ登録されていません。');
+    el('reader').scrollIntoView?.({block:'nearest'});
+  };
   el('more').onclick = () => add(codes[codes.length - 1]);
   el('undo').onclick = () => {
     if (sending || !codes.length) return;
@@ -272,7 +283,14 @@
     checkPreview(current);
     try {
       const formats = Html5QrcodeSupportedFormats;
-      current.reader = new Html5Qrcode('reader', {
+      const hd = allowHD && typeof window.LoftHDReader === 'function';
+      current.hd = hd;
+      current.reader = hd ? new window.LoftHDReader('reader', () => {
+        if (session !== current || current.cancelled) return;
+        allowHD = false;
+        if (canScan()) activation = 'auto';
+        stopCamera(current);
+      }) : new Html5Qrcode('reader', {
         formatsToSupport:[formats.EAN_8, formats.EAN_13], useBarCodeDetectorIfSupported:false
       });
       const camera = selectedDevice || { facingMode:'environment' };
@@ -292,6 +310,7 @@
       stopTracks(current.video || container.querySelector('video'));
       session = null;
       selectedDevice = '';
+      if (current.hd) allowHD = false;
       activation = 'retry';
       syncCamera();
       return;
@@ -337,10 +356,11 @@
       syncCamera();
       render();
     }
-    status('読み取り完了。登録画面のタブに切り替えて、登録内容を確認してください。まだ登録されていません。');
-    if (!hasCaller()) return status('元の画面に送信できません。下の一覧を確認してください。');
-    caller.postMessage({ type:'jan-batch', nonce, codes }, origin);
-    caller.focus();
+    status('読み取り終了。登録画面へ戻っています。自動で戻らない場合は元のタブを開いてください。まだ登録されていません。');
+    if (!hasCaller()) return status('元の画面に送信できません。下の一覧を確認してください。このタブを閉じないでください。');
+    try { caller.postMessage({ type:'jan-batch', nonce, codes }, origin); }
+    catch (_) { return status('送信できませんでした。読み取り内容を再送してください。このタブを閉じないでください。'); }
+    try { caller.focus(); } catch (_) { /* iOS may deny tab focus */ }
   };
 
   window.addEventListener('message', event => {
@@ -355,12 +375,19 @@
       return;
     }
     if (!sending || !codes.length || data.type !== 'jan-received') return;
-    status('読み取り内容を送りました。登録画面で品名を確認し、登録を確定してください。');
-    el('send').hidden = true;
+    sentCount = codes.length;
+    acknowledged = true;
+    status('登録画面に読み取り内容を渡しました。まだ未登録です。自動で閉じない場合は、このタブを閉じて元の画面で登録を確定してください。');
     codes.length = 0;
     el('list').replaceChildren();
-    window.close();
+    render();
+    try { caller.focus(); } catch (_) {}
+    try { window.close(); } catch (_) { /* manual switch instructions remain */ }
   });
+  el('closeTab').onclick = event => {
+    if (!acknowledged || event?.isTrusted !== true) return;
+    try { window.close(); } catch (_) {}
+  };
   window.addEventListener('beforeunload', event => {
     if (codes.length) { event.preventDefault(); event.returnValue = true; }
   });

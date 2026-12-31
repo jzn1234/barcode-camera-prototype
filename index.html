@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <link rel="icon" href="data:,">
   <title>JAN 読み取り</title>
   <style>
@@ -16,7 +16,8 @@
       max-width:480px; font:17px/1.5 system-ui,sans-serif; background:var(--paper) }
     h1,div { display:flex; align-items:center; justify-content:space-between; gap:12px }
     h1 { font-size:21px; margin:0 0 12px }
-    #reader { display:block; overflow:hidden; background:#111 }
+    #reader { display:block; position:relative; overflow:hidden; background:#111 }
+    .hdFrame { pointer-events:none; position:absolute; inset:19% 4%; border:2px solid #fff; box-shadow:0 0 0 1000px #0006; }
     #reader video { display:block; height:auto; object-fit:contain }
     p { margin:12px 0 }
     #cameraSettings { display:block; margin:12px 0 }
@@ -27,6 +28,12 @@
       background:none; border:0; border-radius:4px; cursor:pointer }
     button:disabled { opacity:.5; cursor:default }
     .primary { color:white; background:#006b72 }
+    #finishBar { position:sticky; bottom:0; z-index:3; display:grid; gap:6px;
+      padding:10px 0 max(8px,env(safe-area-inset-bottom)); background:var(--paper) }
+    #finishBar small { text-align:center; font-size:13px }
+    #send { min-height:56px; font-size:18px }
+    #continue { min-height:42px; border:1px solid var(--line) }
+    .version { text-align:center; font-size:12px; opacity:.65; margin-top:20px }
     ol { margin:14px 0; padding:0; list-style-position:inside; font-variant-numeric:tabular-nums }
     li { border-top:1px solid var(--line); padding:9px 0 }
     [hidden] { display:none!important }
@@ -49,9 +56,18 @@
     <button id="undo">直前の読み取りを取消</button>
     <button id="more">同じ商品をもう1個</button>
   </div>
-  <button id="send" class="primary" hidden>登録内容を確認</button>
+  <section id="finishBar" hidden>
+    <small id="batchStatus">まだ登録されていません</small>
+    <button id="send" class="primary" hidden>終了して登録画面へ</button>
+    <button id="continue" hidden>続けて読み取る</button>
+    <button id="closeTab" hidden>このタブを閉じる</button>
+  </section>
   <ol id="list" reversed></ol>
+  <p class="version">v0.1.1 · 2026-12-31 17:39 JST</p>
   <script src="html5-qrcode.min.js"></script>
-  <script src="camera.js"></script>
+  <script src="zxing-reader.js?v=0.1.1"></script>
+  <script src="zxing-binary.js?v=0.1.1"></script>
+  <script src="hd-reader.js?v=0.1.1"></script>
+  <script src="camera.js?v=0.1.1"></script>
 </body>
 </html>
