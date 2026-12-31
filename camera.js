@@ -14,6 +14,8 @@
   const el = id => document.getElementById(id);
   const status = message => { el('status').textContent = message; };
   const codes = [], owners = [];
+  let draftOptIn = false, draftSeq = 0, draftSavedSeq = 0, draftSavedCount = 0;
+  let draftSnapshot = null, draftRetryTimer, draftRetryAttempts = 0;
   let ownerLabels = null, ownerSlot = 0, ownerEpoch = 0, editingQty = false;
   const photos = new Map(), photoMissing = new Set();
   const MAX_PHOTOS = 25, MAX_JPEG = 48000;
@@ -96,6 +98,7 @@
       forgetPhotoIfUnused(code);
     }
     status(quantity ? '数量を変更しました（未登録）。' : '読み取り一覧から削除しました（未登録）。');
+    checkpointDraft();
     render();
   }
 
@@ -172,6 +175,32 @@
     toastTimer = setTimeout(clearScanToast, 700);
   }
 
+  function renderDraftStatus() {
+    const note = el('draftStatus');
+    note.hidden = !draftOptIn || acknowledged;
+    if (!draftOptIn) return;
+    note.textContent = draftSeq===0 ? '読み取るたびに元の登録画面で下書きを保存します。'
+      : draftSeq === draftSavedSeq ? '下書き保存済み：'+draftSavedCount+'個（未登録）'
+      : '下書き保存を確認中：'+draftSavedCount+'/'+codes.length+'個。確認できない場合はこのタブを閉じないでください。';
+  }
+
+  function transmitDraft() {
+    clearTimeout(draftRetryTimer);
+    if (!draftOptIn || !draftSnapshot || !hasCaller() || sending || draftSavedSeq===draftSeq) return;
+    try { caller.postMessage(draftSnapshot, origin); } catch (_) {}
+    // Bounded re-send of the same snapshot/sequence after lost ACK, without
+    // blocking scanning or invoking any external connection.
+    if (++draftRetryAttempts < 4) draftRetryTimer=setTimeout(transmitDraft,1500);
+  }
+  function checkpointDraft() {
+    if (!draftOptIn || !hasCaller() || sending) return;
+    draftSnapshot = {type:'jan-draft',nonce,seq:++draftSeq,codes:codes.slice()};
+    if (ownerLabels) draftSnapshot.owners = owners.slice();
+    draftRetryAttempts=0;
+    renderDraftStatus();
+    transmitDraft();
+  }
+
   function render() {
     if (duplicateCandidate && !codes.includes(duplicateCandidate)) duplicateCandidate = null;
     if (ownerLabels) {
@@ -182,6 +211,7 @@
       el('more').textContent='同じ商品をもう1個（'+ownerLabels[ownerSlot]+'）';
       renderOwnerRows();
     }
+    renderDraftStatus();
     el('count').textContent = (acknowledged ? sentCount : codes.length) + ' 個';
     el('edit').hidden = sending || !codes.length;
     el('more').disabled = codes.length >= 100;
@@ -224,6 +254,7 @@
     }
     codes.push(code);
     if (ownerLabels) owners.push(ownerSlot);
+    checkpointDraft();
     render();
     const message = codes.length === 100 ? '100個読み取り済み（未登録）。終了して登録画面へ進んでください。'
       : code + (ownerLabels ? '（'+ownerLabels[ownerSlot]+'）' : '') + ' を読み取りました。続けてかざすか、終了して登録画面へ進んでください。';
@@ -281,6 +312,7 @@
     forgetPhotoIfUnused(code);
     status(code + ' を取り消しました。');
     if (!ownerLabels) el('list').firstChild.remove();
+    checkpointDraft();
     render();
   };
 
@@ -591,6 +623,7 @@
     if (!codes.length) return;
     if (!sending) {
       sending = true;
+      clearTimeout(draftRetryTimer);
       clearScanToast();
       const batch = { type:'jan-batch', nonce, codes:Object.freeze(codes.slice()) };
       if (ownerLabels) batch.owners = Object.freeze(owners.slice());
@@ -613,6 +646,21 @@
     if (event.isTrusted !== true || event.source !== caller || event.origin !== origin ||
         !hasCaller() || data?.nonce !== nonce || !Object.hasOwn(data, 'nonce') ||
         !Object.hasOwn(data, 'type')) return;
+    if (data.type === 'jan-draft-saved') {
+      if (!draftOptIn || Reflect.ownKeys(data).length !== 4 ||
+          !Object.hasOwn(data,'seq') || !Object.hasOwn(data,'count') ||
+          !Number.isInteger(data.seq) || data.seq <= draftSavedSeq || data.seq > draftSeq ||
+          !Number.isInteger(data.count) || data.count < 0 || data.count > 100 ||
+          (data.seq === draftSeq && data.count !== codes.length)) return;
+      draftSavedSeq=data.seq; draftSavedCount=data.count;
+      if (draftSavedSeq===draftSeq) clearTimeout(draftRetryTimer);
+      renderDraftStatus();
+      return;
+    }
+    if (data.type === 'jan-draft-optin') {
+      if (Reflect.ownKeys(data).length !== 2 || !startAuthorized || everScanned || sending || draftOptIn) return;
+      draftOptIn=true; renderDraftStatus(); return;
+    }
     if (data.type === 'jan-owner-optin') {
       if (!startAuthorized || everScanned || sending || ownerLabels ||
           Reflect.ownKeys(data).length !== 4 || !Object.hasOwn(data,'labels') || !Object.hasOwn(data,'initial') ||
@@ -655,6 +703,8 @@
     photos.clear();
     photoMissing.clear();
     frozenBatch = null;
+    draftSnapshot = null;
+    clearTimeout(draftRetryTimer);
     el('list').replaceChildren();
     render();
     try { caller.focus(); } catch (_) {}
