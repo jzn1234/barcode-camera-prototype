@@ -168,6 +168,15 @@
     current.check = setTimeout(() => checkPreview(current), 500);
   }
 
+  // JAN codes are wide; keep the entire number and its quiet zones in a
+  // broad central band rather than decoding the whole scene on every frame.
+  function scanBox(width, height) {
+    return {
+      width: Math.max(50, Math.floor(width * 0.92)),
+      height: Math.max(50, Math.floor(height * 0.62))
+    };
+  }
+
   async function startCamera() {
     // Keep the slot until start and any subsequent stop have both settled.
     const current = { live:false, cancelled:false };
@@ -182,7 +191,7 @@
       current.reader = new Html5Qrcode('reader', {
         formatsToSupport:[formats.EAN_8, formats.EAN_13], useBarCodeDetectorIfSupported:false
       });
-      await current.reader.start({ facingMode:'environment' }, { fps:6, disableFlip:true }, code => {
+      await current.reader.start({ facingMode:'environment' }, { fps:10, disableFlip:true, qrbox:scanBox }, code => {
         if (!current.live || !canScan() || current.video?.paused ||
             held === code || !validJan(code) || codes.length >= 100) return;
         held = code;
@@ -217,7 +226,7 @@
     }
     if (video?.paused || video?.ended || video?.error) return previewFailed(current);
     current.live = true;
-    status('バーコードを横向きに1つずつかざしてください。');
+    status('枠の中央にバーコード全体を横向きに入れてください。ピントが合わない場合は少し離してください。');
   }
 
   el('start').onclick = event => {
