@@ -15,7 +15,7 @@
   const status = message => { el('status').textContent = message; };
   const codes = [];
   let held = '', sending = false, audio;
-  let session, activation = 'waiting', pageHidden = false, disconnected = false;
+  let session, activation = 'waiting', pageHidden = false, disconnected = false, selectedDevice = '';
 
   function validJan(code) {
     if (typeof code !== 'string' || !/^(?:\d{8}|\d{13})$/.test(code)) return false;
@@ -99,6 +99,7 @@
   async function stopCamera(current) {
     current.cancelled = true;
     current.live = false;
+    hideCameraSettings();
     clearTimeout(current.check);
     clearTimeout(current.timeout);
     if (!current.started) {
@@ -168,6 +169,89 @@
     current.check = setTimeout(() => checkPreview(current), 500);
   }
 
+  function hideCameraSettings() {
+    el('cameraSettings').hidden = true;
+    el('lensLabel').hidden = el('zoomLabel').hidden = el('focus').hidden = true;
+    el('cameraHint').textContent = '';
+  }
+
+  // Device data remains in the scanner tab. It is never sent or stored.
+  async function showCameraSettings(current) {
+    const track = current.video?.srcObject?.getVideoTracks?.()[0];
+    let settings = {}, capabilities = {};
+    try { settings = track?.getSettings?.() || {}; capabilities = track?.getCapabilities?.() || {}; } catch (_) {}
+    let devices = [];
+    try { devices = await navigator.mediaDevices.enumerateDevices(); } catch (_) {}
+    if (session !== current || !current.live || !canScan()) return;
+    const lenses = devices.filter(device => device.kind === 'videoinput' && device.deviceId);
+    const selector = el('lens');
+    if (lenses.length > 1) {
+      const automatic = document.createElement('option');
+      automatic.value = '';
+      automatic.textContent = '背面カメラ（自動選択）';
+      selector.replaceChildren(automatic);
+      lenses.forEach((device, index) => {
+        const option = document.createElement('option');
+        option.value = device.deviceId;
+        option.textContent = device.label || 'カメラ '+(index+1);
+        selector.append(option);
+      });
+      selector.value = lenses.some(device => device.deviceId === settings.deviceId)
+        ? settings.deviceId : selectedDevice;
+      current.lenses = new Set(['', ...lenses.map(device => device.deviceId)]);
+      el('lensLabel').hidden = false;
+    }
+    const range = capabilities.zoom;
+    if (typeof track?.applyConstraints === 'function' && Number.isFinite(range?.min) &&
+        Number.isFinite(range?.max) && range.max > range.min) {
+      const zoom = el('zoom');
+      zoom.min = range.min; zoom.max = range.max;
+      zoom.step = Number.isFinite(range.step) && range.step > 0 ? range.step : 0.1;
+      zoom.value = Number.isFinite(settings.zoom) ? settings.zoom : range.min;
+      current.zoom = range;
+      el('zoomLabel').hidden = false;
+    }
+    if (typeof track?.applyConstraints === 'function' && Array.isArray(capabilities.focusMode) &&
+        capabilities.focusMode.includes('continuous')) {
+      current.focus = true;
+      el('focus').hidden = false;
+    }
+    current.track = track;
+    el('cameraSettings').hidden = el('lensLabel').hidden && el('zoomLabel').hidden && el('focus').hidden;
+  }
+
+  el('lens').onchange = event => {
+    const current = session, value = el('lens').value;
+    if (event.isTrusted !== true || !current?.live || !canScan() || !current.lenses?.has(value)) return;
+    selectedDevice = value;
+    activation = 'auto'; // a trusted manual camera change authorizes this restart
+    status('カメラを切り替え中…');
+    stopCamera(current);
+  };
+
+  async function adjustCamera(current, constraints) {
+    if (current.adjusting) return;
+    current.adjusting = true;
+    try {
+      await current.track.applyConstraints({ advanced:[constraints] });
+      if (session === current && current.live) el('cameraHint').textContent = 'カメラ設定を変更しました';
+    } catch (_) {
+      if (session === current && current.live) el('cameraHint').textContent = 'このカメラでは設定を変更できません';
+    } finally { current.adjusting = false; }
+  }
+
+  el('zoom').onchange = event => {
+    const current = session, value = Number(el('zoom').value);
+    if (event.isTrusted !== true || !current?.live || !canScan() || !current.zoom ||
+        !Number.isFinite(value) || value < current.zoom.min || value > current.zoom.max) return;
+    adjustCamera(current, { zoom:value });
+  };
+  el('focus').onclick = event => {
+    const current = session;
+    if (event.isTrusted !== true || !current?.live || !canScan() || !current.focus) return;
+    adjustCamera(current, { focusMode:'continuous' });
+  };
+
   // JAN codes are wide; keep the entire number and its quiet zones in a
   // broad central band rather than decoding the whole scene on every frame.
   function scanBox(width, height) {
@@ -191,7 +275,12 @@
       current.reader = new Html5Qrcode('reader', {
         formatsToSupport:[formats.EAN_8, formats.EAN_13], useBarCodeDetectorIfSupported:false
       });
-      await current.reader.start({ facingMode:'environment' }, { fps:10, disableFlip:true, qrbox:scanBox }, code => {
+      const camera = selectedDevice || { facingMode:'environment' };
+      const videoConstraints = {
+        ...(selectedDevice ? {deviceId:{exact:selectedDevice}} : {facingMode:{ideal:'environment'}}),
+        width:{ideal:1280}, height:{ideal:720}
+      };
+      await current.reader.start(camera, { fps:10, disableFlip:true, qrbox:scanBox, videoConstraints }, code => {
         if (!current.live || !canScan() || current.video?.paused ||
             held === code || !validJan(code) || codes.length >= 100) return;
         held = code;
@@ -202,6 +291,7 @@
       clearTimeout(current.timeout);
       stopTracks(current.video || container.querySelector('video'));
       session = null;
+      selectedDevice = '';
       activation = 'retry';
       syncCamera();
       return;
@@ -226,7 +316,8 @@
     }
     if (video?.paused || video?.ended || video?.error) return previewFailed(current);
     current.live = true;
-    status('枠の中央にバーコード全体を横向きに入れてください。ピントが合わない場合は少し離してください。');
+    status('枠の中央にバーコード全体を横向きに入れてください。ピントが合わない場合は少し離すかカメラを切り替えてください。');
+    showCameraSettings(current);
   }
 
   el('start').onclick = event => {

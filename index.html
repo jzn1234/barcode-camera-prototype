@@ -19,6 +19,10 @@
     #reader { display:block; overflow:hidden; background:#111 }
     #reader video { display:block; height:auto; object-fit:contain }
     p { margin:12px 0 }
+    #cameraSettings { display:block; margin:12px 0 }
+    #cameraSettings label { display:block; font-size:14px }
+    #lens, #zoom { display:block; width:100%; min-height:40px; font:inherit }
+    #focus { min-height:36px; font-size:14px }
     button { width:100%; min-height:50px; font:inherit; font-weight:600; color:var(--action);
       background:none; border:0; border-radius:4px; cursor:pointer }
     button:disabled { opacity:.5; cursor:default }
@@ -31,6 +35,14 @@
 <body>
   <h1>JAN 読み取り <span id="count">0 個</span></h1>
   <div id="reader"></div>
+  <section id="cameraSettings" hidden>
+    <label id="lensLabel" hidden>カメラ（ピントが合わない場合は切り替え）
+      <select id="lens"></select>
+    </label>
+    <label id="zoomLabel" hidden>ズーム<input id="zoom" type="range"></label>
+    <button id="focus" type="button" hidden>連続オートフォーカスを使う</button>
+    <small id="cameraHint" role="status"></small>
+  </section>
   <p id="status" role="status">呼び出し元の画面から開いてください。</p>
   <button id="start" class="primary" hidden>タップしてカメラを起動</button>
   <div id="edit" hidden>
