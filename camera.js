@@ -27,7 +27,7 @@
     el('edit').hidden = sending || !codes.length;
     el('more').disabled = codes.length >= 100;
     el('send').hidden = !codes.length;
-    el('send').textContent = sending ? '同じ内容を再送' : codes.length + ' 個をまとめて戻す';
+    el('send').textContent = sending ? '登録内容を再送' : '登録内容を確認（' + codes.length + '個）';
   }
 
   function add(code) {
@@ -37,7 +37,7 @@
     el('list').prepend(row);
     codes.push(code);
     render();
-    status(codes.length === 100 ? '上限です。まとめて戻してください。' : code + ' を追加しました。');
+    status(codes.length === 100 ? '100個読み取り済み（未登録）。登録内容を確認してください。' : code + ' を読み取りました（未登録）。');
     if (audio?.state === 'running') {
       const tone = audio.createOscillator(), gain = audio.createGain();
       tone.frequency.value = 880;
@@ -237,7 +237,7 @@
       syncCamera();
       render();
     }
-    status('受信待ちです。この画面を残し、元のタブに戻って確認してください。届いていない場合は再送できます。');
+    status('読み取り完了。登録画面のタブに切り替えて、登録内容を確認してください。まだ登録されていません。');
     if (!hasCaller()) return status('元の画面に送信できません。下の一覧を確認してください。');
     caller.postMessage({ type:'jan-batch', nonce, codes }, origin);
     caller.focus();
@@ -255,7 +255,7 @@
       return;
     }
     if (!sending || !codes.length || data.type !== 'jan-received') return;
-    status('受信済みです。元の画面で確定してください。');
+    status('読み取り内容を送りました。登録画面で品名を確認し、登録を確定してください。');
     el('send').hidden = true;
     codes.length = 0;
     el('list').replaceChildren();
