@@ -30,6 +30,13 @@
     .primary { color:white; background:#006b72 }
     #finishBar { position:sticky; bottom:0; z-index:3; display:grid; gap:6px;
       padding:10px 0 max(8px,env(safe-area-inset-bottom)); background:var(--paper) }
+    #ownerPanel { margin:12px 0; padding:8px 0; border-top:1px solid var(--line) }
+    #ownerPanel p { margin:4px 0; font-size:14px }
+    #ownerPanel button { border:1px solid var(--line); min-height:44px }
+    #ownerPanel button[aria-pressed=true] { background:#006b72;color:white }
+    .qtyControls { display:flex; gap:6px; max-width:200px; margin:6px 0 }
+    .qtyControls button { width:44px; min-height:44px; border:1px solid var(--line); flex:none }
+    .qtyControls input { min-width:0; width:65px; min-height:44px; text-align:center; font:inherit; color:inherit; background:transparent; border:1px solid var(--line) }
     #finishBar small { text-align:center; font-size:13px }
     #send { min-height:56px; font-size:18px }
     #continue { min-height:42px; border:1px solid var(--line) }
@@ -41,6 +48,10 @@
 </head>
 <body>
   <h1>JAN 読み取り <span id="count">0 個</span></h1>
+  <section id="ownerPanel" hidden>
+    <p>次に読み取る商品の持ち主</p>
+    <div role="group" aria-label="持ち主"><button id="owner0" type="button"></button><button id="owner1" type="button"></button></div>
+  </section>
   <div id="reader"></div>
   <section id="photoNote" hidden>
     <small>バーコード周辺の読み取り画像も元の登録画面へ渡ります。写したくないものを避けてください。商品名やラベルを画面に入れてください（1回25種類まで）。同じ読み取り画像が取得できない場合はJANだけになります。</small>
@@ -68,11 +79,11 @@
     <button id="closeTab" hidden>このタブを閉じる</button>
   </section>
   <ol id="list" reversed></ol>
-  <p class="version">v0.1.3 · 2026-12-31 18:03 JST</p>
+  <p class="version">v0.1.4 · 2026-12-31 18:28 JST</p>
   <script src="html5-qrcode.min.js"></script>
-  <script src="zxing-reader.js?v=0.1.3"></script>
-  <script src="zxing-binary.js?v=0.1.3"></script>
-  <script src="hd-reader.js?v=0.1.3"></script>
-  <script src="camera.js?v=0.1.3"></script>
+  <script src="zxing-reader.js?v=0.1.4"></script>
+  <script src="zxing-binary.js?v=0.1.4"></script>
+  <script src="hd-reader.js?v=0.1.4"></script>
+  <script src="camera.js?v=0.1.4"></script>
 </body>
 </html>

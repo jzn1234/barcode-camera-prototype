@@ -13,7 +13,8 @@
 
   const el = id => document.getElementById(id);
   const status = message => { el('status').textContent = message; };
-  const codes = [];
+  const codes = [], owners = [];
+  let ownerLabels = null, ownerSlot = 0, ownerEpoch = 0, editingQty = false;
   const photos = new Map(), photoMissing = new Set();
   const MAX_PHOTOS = 25, MAX_JPEG = 48000;
   let startAuthorized = false, photoOptIn = false, photoEnabled = false, everScanned = false, frozenBatch = null, photoEpoch = 0;
@@ -66,7 +67,102 @@
   // identifies no individual title. Only the upper ISBN is an inventory item.
   const bookPrice = code => typeof code === 'string' && /^192\d{10}$/.test(code);
 
+  function forgetPhotoIfUnused(code) {
+    if (!codes.includes(code)) { photos.delete(code); photoMissing.delete(code); }
+  }
+
+  function groupQuantity(code, slot) {
+    return codes.reduce((n, value, index) => n + Number(value === code && owners[index] === slot), 0);
+  }
+
+  function changeGroup(code, slot, quantity) {
+    if (sending || !ownerLabels) return;
+    if (!Number.isInteger(quantity) || quantity < 0 || quantity > 100) { status('数量は0〜100個で指定してください。'); render(); return; }
+    const previous = groupQuantity(code,slot);
+    if (!previous || codes.length - previous + quantity > 100) {
+      status('合計100個以内で数量を指定してください。'); render(); return;
+    }
+    if (quantity > previous) {
+      for (let i=previous; i<quantity; i++) { codes.push(code); owners.push(slot); }
+    } else {
+      let remove = previous-quantity;
+      for (let i=codes.length-1; i>=0 && remove>0; i--) {
+        if (codes[i] !== code || owners[i] !== slot) continue;
+        codes.splice(i,1); owners.splice(i,1); remove--;
+      }
+      forgetPhotoIfUnused(code);
+    }
+    status(quantity ? '数量を変更しました（未登録）。' : '読み取り一覧から削除しました（未登録）。');
+    render();
+  }
+
+  function renderOwnerRows() {
+    editingQty = false;
+    const groups = new Map();
+    for (let i=codes.length-1; i>=0; i--) {
+      const key = codes[i]+'/'+owners[i];
+      if (!groups.has(key)) groups.set(key,{code:codes[i],slot:owners[i],qty:0});
+      groups.get(key).qty++;
+    }
+    const rows = [];
+    for (const {code,slot,qty} of groups.values()) {
+      const row = document.createElement('li');
+      const desc = document.createElement('span');
+      desc.textContent = code + '　'+ownerLabels[slot];
+      const controls = document.createElement('div');
+      controls.className = 'qtyControls';
+      const minus = document.createElement('button');
+      minus.type = 'button'; minus.textContent = '−';
+      minus.setAttribute('aria-label','数量を1個減らす '+code+' '+ownerLabels[slot]);
+      minus.disabled = sending;
+      minus.onclick = event => { if (event.isTrusted === true) changeGroup(code,slot,qty-1); };
+      const input = document.createElement('input');
+      input.type = 'number'; input.inputMode='numeric'; input.min='0'; input.max='100'; input.step='1';
+      input.value = String(qty); input.disabled = sending;
+      input.setAttribute('aria-label','数量 '+code+' '+ownerLabels[slot]);
+      input.onfocus = event => { if (event.isTrusted === true) editingQty = true; };
+      input.onblur = () => { editingQty = false; };
+      input.onchange = event => {
+        editingQty = false;
+        if (event.isTrusted !== true || !/^\d{1,3}$/.test(input.value)) { input.value=String(qty); return; }
+        changeGroup(code,slot,Number(input.value));
+      };
+      const plus = document.createElement('button');
+      plus.type='button'; plus.textContent='+';
+      plus.setAttribute('aria-label','数量を1個増やす '+code+' '+ownerLabels[slot]);
+      plus.disabled = sending || codes.length >= 100;
+      plus.onclick = event => { if (event.isTrusted === true) changeGroup(code,slot,qty+1); };
+      controls.append(minus,input,plus); row.append(desc,controls); rows.push(row);
+    }
+    el('list').replaceChildren(...rows);
+  }
+
+  function chooseOwner(slot, event) {
+    if (!ownerLabels || sending || event?.isTrusted !== true || slot === ownerSlot) return;
+    ownerSlot = slot;
+    ownerEpoch++;
+    // The legacy library does not expose capture-time metadata. Stop its old
+    // reader before any callbacks under a new owner can be accepted.
+    const current = session;
+    if (current && !current.hd) {
+      activation = 'auto';
+      stopCamera(current);
+    }
+    status('次に読み取る商品の持ち主：'+ownerLabels[slot]+'（読み取り済み商品は変更されません）');
+    render();
+  }
+  el('owner0').onclick = event => chooseOwner(0,event);
+  el('owner1').onclick = event => chooseOwner(1,event);
+
   function render() {
+    if (ownerLabels) {
+      el('owner0').textContent=ownerLabels[0]; el('owner1').textContent=ownerLabels[1];
+      el('owner0').setAttribute('aria-pressed',String(ownerSlot===0));
+      el('owner1').setAttribute('aria-pressed',String(ownerSlot===1));
+      el('owner0').disabled=el('owner1').disabled=sending;
+      el('more').textContent='同じ商品をもう1個（'+ownerLabels[ownerSlot]+'）';
+      renderOwnerRows();
+    }
     el('count').textContent = (acknowledged ? sentCount : codes.length) + ' 個';
     el('edit').hidden = sending || !codes.length;
     el('more').disabled = codes.length >= 100;
@@ -95,13 +191,16 @@
       else { captured = false; photoMissing.add(code); }
     }
     everScanned = true;
-    const row = document.createElement('li');
-    row.textContent = code;
-    el('list').prepend(row);
+    if (!ownerLabels) {
+      const row = document.createElement('li');
+      row.textContent = code;
+      el('list').prepend(row);
+    }
     codes.push(code);
+    if (ownerLabels) owners.push(ownerSlot);
     render();
     const message = codes.length === 100 ? '100個読み取り済み（未登録）。終了して登録画面へ進んでください。'
-      : code + ' を読み取りました。続けてかざすか、終了して登録画面へ進んでください。';
+      : code + (ownerLabels ? '（'+ownerLabels[ownerSlot]+'）' : '') + ' を読み取りました。続けてかざすか、終了して登録画面へ進んでください。';
     status(message + (captured ? '' : ' 周囲の写真は取得できませんでした。JANは読み取り済みです。'));
     if (audio?.state === 'running') {
       const tone = audio.createOscillator(), gain = audio.createGain();
@@ -140,9 +239,10 @@
   el('undo').onclick = () => {
     if (sending || !codes.length) return;
     const code = codes.pop();
-    if (!codes.includes(code)) { photos.delete(code); photoMissing.delete(code); }
+    if (ownerLabels) owners.pop();
+    forgetPhotoIfUnused(code);
     status(code + ' を取り消しました。');
-    el('list').firstChild.remove();
+    if (!ownerLabels) el('list').firstChild.remove();
     render();
   };
 
@@ -353,7 +453,7 @@
 
   async function startCamera() {
     // Keep the slot until start and any subsequent stop have both settled.
-    const current = { live:false, cancelled:false };
+    const current = { live:false, cancelled:false, ownerEpoch };
     session = current;
     el('start').hidden = true;
     status('カメラを起動中…');
@@ -369,7 +469,7 @@
         allowHD = false;
         if (canScan()) activation = 'auto';
         stopCamera(current);
-      }, () => photoEnabled && !sending ? photoEpoch : null) : new Html5Qrcode('reader', {
+      }, () => photoEnabled && !sending ? photoEpoch : null, () => ownerEpoch) : new Html5Qrcode('reader', {
         formatsToSupport:[formats.EAN_8, formats.EAN_13], useBarCodeDetectorIfSupported:false
       });
       const camera = selectedDevice || { facingMode:'environment' };
@@ -377,8 +477,9 @@
         ...(selectedDevice ? {deviceId:{exact:selectedDevice}} : {facingMode:{ideal:'environment'}}),
         width:{ideal:1280}, height:{ideal:720}
       };
-      await current.reader.start(camera, { fps:10, disableFlip:true, qrbox:scanBox, videoConstraints }, (code, evidence) => {
-        if (!current.live || !canScan() || current.video?.paused ||
+      await current.reader.start(camera, { fps:10, disableFlip:true, qrbox:scanBox, videoConstraints }, (code, evidence, capturedOwnerEpoch) => {
+        if (!current.live || session !== current || !canScan() || current.video?.paused || editingQty ||
+            (ownerLabels && (current.hd ? capturedOwnerEpoch : current.ownerEpoch) !== ownerEpoch) ||
             !validJan(code) || codes.length >= 100) return;
         if (bookPrice(code)) {
           // Do not alter held, or alternating lower/upper codes would count a book twice.
@@ -441,6 +542,7 @@
     if (!sending) {
       sending = true;
       const batch = { type:'jan-batch', nonce, codes:Object.freeze(codes.slice()) };
+      if (ownerLabels) batch.owners = Object.freeze(owners.slice());
       if (photoEnabled && photos.size) batch.photos = Object.freeze(Array.from(photos, ([jan,jpeg]) => Object.freeze({jan,jpeg})));
       frozenBatch = Object.freeze(batch);
       el('photoOff').disabled = true;
@@ -459,7 +561,22 @@
     const data = event.data;
     if (event.isTrusted !== true || event.source !== caller || event.origin !== origin ||
         !hasCaller() || data?.nonce !== nonce || !Object.hasOwn(data, 'nonce') ||
-        !Object.hasOwn(data, 'type') || Reflect.ownKeys(data).length !== 2) return;
+        !Object.hasOwn(data, 'type')) return;
+    if (data.type === 'jan-owner-optin') {
+      if (!startAuthorized || everScanned || sending || ownerLabels ||
+          Reflect.ownKeys(data).length !== 4 || !Object.hasOwn(data,'labels') || !Object.hasOwn(data,'initial') ||
+          !Array.isArray(data.labels) || data.labels.length !== 2 || Reflect.ownKeys(data.labels).length !== 3 ||
+          ![0,1].includes(data.initial) ||
+          !Array.from(data.labels).every(label => typeof label === 'string' && label.length > 0 &&
+            label.length <= 20 && label === label.trim() && !/[\x00-\x1f\x7f]/.test(label)) ||
+          data.labels[0] === data.labels[1]) return;
+      ownerLabels = data.labels.slice();
+      ownerSlot = data.initial;
+      el('ownerPanel').hidden=false;
+      render();
+      return;
+    }
+    if (Reflect.ownKeys(data).length !== 2) return;
     // A manual attempt also consumes the session's opportunity to auto-start.
     if (data.type === 'jan-start' && activation === 'waiting' && !sending) {
       activation = 'auto';
@@ -478,6 +595,11 @@
     acknowledged = true;
     status('登録画面に読み取り内容を渡しました。まだ未登録です。自動で閉じない場合は、このタブを閉じて元の画面で登録を確定してください。');
     codes.length = 0;
+    owners.length = 0;
+    ownerLabels = null;
+    el('ownerPanel').hidden=true;
+    el('owner0').textContent=el('owner1').textContent='';
+    el('more').textContent='同じ商品をもう1個';
     photos.clear();
     photoMissing.clear();
     frozenBatch = null;

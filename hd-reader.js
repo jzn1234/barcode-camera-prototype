@@ -24,10 +24,11 @@
   }
 
   class HDReader {
-    constructor(id, failed, evidenceEpoch) {
+    constructor(id, failed, evidenceEpoch, ownerEpoch) {
       this.container = document.getElementById(id);
       this.failed = failed;
       this.evidenceEpoch = evidenceEpoch;
+      this.ownerEpoch = ownerEpoch;
       this.cancelled = false;
     }
     async start(_, config, success) {
@@ -71,6 +72,7 @@
       try {
         const video = this.video;
         if (video.readyState >= 2 && !video.paused && video.videoWidth >= 100 && video.videoHeight >= 100) {
+          const capturedOwnerEpoch = this.ownerEpoch?.();
           const w = Math.floor(video.videoWidth*.92), h = Math.floor(video.videoHeight*.62);
           const x = Math.floor((video.videoWidth-w)/2), y = Math.floor((video.videoHeight-h)/2);
           const scale = Math.min(1,960/w,950/h);
@@ -127,7 +129,7 @@
             hit = more.find(result => result.isValid && result.format === 'EAN13' &&
               /^97[89]\d{10}$/.test(result.text)) || hit;
           }
-          if (hit) { this.misses=0; this.success(hit.text,evidence); }
+          if (hit) { this.misses=0; this.success(hit.text,evidence,capturedOwnerEpoch); }
           else this.misses++;
         }
       } catch (_) {
