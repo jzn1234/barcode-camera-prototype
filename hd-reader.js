@@ -24,9 +24,10 @@
   }
 
   class HDReader {
-    constructor(id, failed) {
+    constructor(id, failed, evidenceEpoch) {
       this.container = document.getElementById(id);
       this.failed = failed;
+      this.evidenceEpoch = evidenceEpoch;
       this.cancelled = false;
     }
     async start(_, config, success) {
@@ -77,7 +78,34 @@
           if (this.canvas.width !== dw || this.canvas.height !== dh) {
             this.canvas.width = dw; this.canvas.height = dh;
           }
-          this.context.drawImage(video,x,y,w,h,0,0,dw,dh);
+          // Snapshot a single expanded frame before async decode, then derive
+          // the decoding pixels from that exact, immutable-for-this-call image.
+          // No extra canvas when photo mode is disabled.
+          let evidence = null;
+          const epoch = this.evidenceEpoch?.();
+          if (epoch != null) {
+            try {
+              const outerH = Math.floor(video.videoHeight*.85);
+              const outerY = Math.floor((video.videoHeight-outerH)/2);
+              const outerScale = Math.min(1,960/w,960/outerH);
+              const fw = Math.floor(w*outerScale), fh = Math.floor(outerH*outerScale);
+              const frame = this.frameCanvas ??= document.createElement('canvas');
+              if (frame.width !== fw || frame.height !== fh) { frame.width=fw; frame.height=fh; }
+              const context = frame.getContext('2d');
+              if (!context) throw new Error('frame unavailable');
+              context.drawImage(video,x,outerY,w,outerH,0,0,fw,fh);
+              const sy = (y-outerY)*fh/outerH, sh = h*fh/outerH;
+              this.context.drawImage(frame,0,sy,fw,sh,0,0,dw,dh);
+              evidence = {canvas:frame,epoch};
+            } catch (_) {
+              // Keep decoding if the expanded frame cannot be captured, but
+              // never associate a different frame as evidence.
+              this.context.drawImage(video,x,y,w,h,0,0,dw,dh);
+            }
+          } else {
+            if (this.frameCanvas) { this.frameCanvas.width=this.frameCanvas.height=0; this.frameCanvas=null; }
+            this.context.drawImage(video,x,y,w,h,0,0,dw,dh);
+          }
           const thorough = this.misses % 5 === 4;
           const image = this.context.getImageData(0,0,dw,dh);
           const options = {
@@ -99,7 +127,7 @@
             hit = more.find(result => result.isValid && result.format === 'EAN13' &&
               /^97[89]\d{10}$/.test(result.text)) || hit;
           }
-          if (hit) { this.misses=0; this.success(hit.text); }
+          if (hit) { this.misses=0; this.success(hit.text,evidence); }
           else this.misses++;
         }
       } catch (_) {
@@ -113,6 +141,7 @@
       clearTimeout(this.timer);
       this.stream?.getTracks().forEach(track => track.stop());
       this.container.replaceChildren();
+      if (this.frameCanvas) { this.frameCanvas.width=this.frameCanvas.height=0; this.frameCanvas=null; }
     }
   }
   window.LoftHDReader = HDReader;

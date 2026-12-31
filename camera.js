@@ -14,6 +14,46 @@
   const el = id => document.getElementById(id);
   const status = message => { el('status').textContent = message; };
   const codes = [];
+  const photos = new Map(), photoMissing = new Set();
+  const MAX_PHOTOS = 25, MAX_JPEG = 48000;
+  let startAuthorized = false, photoOptIn = false, photoEnabled = false, everScanned = false, frozenBatch = null, photoEpoch = 0;
+
+  // A small camera crop, not a screenshot. Re-encoding via canvas creates a
+  // new JPEG without camera metadata. It exists only in this tab's memory.
+  function capturePhoto(frame) {
+    // Only a frozen pixel canvas from the exact decoded image is accepted.
+    // Never sample the currently playing video after an async decoder result.
+    if (!frame || !Number.isFinite(frame.width) || !Number.isFinite(frame.height) ||
+        frame.width < 100 || frame.height < 100) return null;
+    const width = frame.width, height = frame.height;
+    const canvas = document.createElement('canvas');
+    try {
+      const context = canvas.getContext('2d');
+      if (!context) return null;
+      let priorSize;
+      for (const max of [960,720,560,400,280]) {
+        const scale = Math.min(1,max/Math.max(width,height));
+        const targetWidth = Math.max(1,Math.floor(width*scale)), targetHeight = Math.max(1,Math.floor(height*scale));
+        const size = targetWidth + 'x' + targetHeight;
+        if (priorSize === size) continue;
+        priorSize = size;
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
+        context.drawImage(frame,0,0,width,height,0,0,canvas.width,canvas.height);
+        for (const quality of max >= 720 ? [.55,.35] : [.65,.45,.3]) {
+          const data = canvas.toDataURL('image/jpeg',quality);
+          const prefix = 'data:image/jpeg;base64,';
+          if (data.startsWith(prefix)) {
+            const jpeg = data.slice(prefix.length);
+            if (jpeg.length <= MAX_JPEG && jpeg.length > 4 && jpeg.startsWith('/9j/') &&
+                /^[A-Za-z0-9+/]+={0,2}$/.test(jpeg) && jpeg.length % 4 === 0) return jpeg;
+          }
+        }
+      }
+    } catch (_) { /* Keep JAN usable even when the photograph can't be captured. */ }
+    finally { canvas.width=canvas.height=0; }
+    return null;
+  }
   let held = '', sending = false, acknowledged = false, sentCount = 0, audio;
   let session, activation = 'waiting', pageHidden = false, disconnected = false, selectedDevice = '', allowHD = true;
 
@@ -35,19 +75,34 @@
     el('continue').hidden = sending || !codes.length || codes.length >= 100;
     el('closeTab').hidden = !acknowledged;
     el('batchStatus').textContent = acknowledged ? sentCount + '個を送信済み・登録画面で確定してください（未登録）'
-      : '読み取り ' + codes.length + '個・まだ未登録';
+      : '読み取り ' + codes.length + '個・まだ未登録' +
+        (photoEnabled && photoMissing.size ? '（写真なし '+photoMissing.size+'種類）' : '');
     el('send').textContent = sending ? '読み取り内容を再送（' + codes.length + '個）'
       : '終了して登録画面へ（' + codes.length + '個）';
   }
 
-  function add(code) {
-    if (sending || codes.length >= 100 || !validJan(code) || bookPrice(code)) return;
+  function add(code, evidence, fromScan = false) {
+    if (sending || codes.length >= 100 || !validJan(code) || bookPrice(code)) return false;
+    const needsPhoto = photoEnabled && fromScan && !photos.has(code) && !photoMissing.has(code);
+    if (needsPhoto && photos.size + photoMissing.size >= MAX_PHOTOS) {
+      status('写真付きで一度に読み取れるのは25種類までです。未読の商品はまだ数えていません。「終了して登録画面へ」を押してください。');
+      return false;
+    }
+    let captured = true;
+    if (needsPhoto) {
+      const jpeg = evidence?.epoch === photoEpoch ? capturePhoto(evidence.canvas) : null;
+      if (jpeg) photos.set(code,jpeg);
+      else { captured = false; photoMissing.add(code); }
+    }
+    everScanned = true;
     const row = document.createElement('li');
     row.textContent = code;
     el('list').prepend(row);
     codes.push(code);
     render();
-    status(codes.length === 100 ? '100個読み取り済み（未登録）。終了して登録画面へ進んでください。' : code + ' を読み取りました。続けてかざすか、終了して登録画面へ進んでください。');
+    const message = codes.length === 100 ? '100個読み取り済み（未登録）。終了して登録画面へ進んでください。'
+      : code + ' を読み取りました。続けてかざすか、終了して登録画面へ進んでください。';
+    status(message + (captured ? '' : ' 周囲の写真は取得できませんでした。JANは読み取り済みです。'));
     if (audio?.state === 'running') {
       const tone = audio.createOscillator(), gain = audio.createGain();
       tone.frequency.value = 880;
@@ -56,7 +111,25 @@
       tone.start();
       tone.stop(audio.currentTime + 0.1);
     }
+    return true;
   }
+
+  el('photoOff').onchange = event => {
+    if (!photoOptIn || sending || event?.isTrusted !== true) {
+      el('photoOff').checked = !photoEnabled;
+      return;
+    }
+    photoEpoch++;
+    photoEnabled = !el('photoOff').checked;
+    if (!photoEnabled) {
+      photos.clear();
+      photoMissing.clear();
+      status('画像を破棄しました。JANだけを登録画面に渡します。');
+    } else {
+      status('画像の取得を再開しました。以前の読み取り分は写真なしのまま、これから読み取る商品を撮影します。');
+    }
+    render();
+  };
 
   el('continue').onclick = () => {
     if (sending || !codes.length || codes.length >= 100) return;
@@ -66,7 +139,9 @@
   el('more').onclick = () => add(codes[codes.length - 1]);
   el('undo').onclick = () => {
     if (sending || !codes.length) return;
-    status(codes.pop() + ' を取り消しました。');
+    const code = codes.pop();
+    if (!codes.includes(code)) { photos.delete(code); photoMissing.delete(code); }
+    status(code + ' を取り消しました。');
     el('list').firstChild.remove();
     render();
   };
@@ -294,7 +369,7 @@
         allowHD = false;
         if (canScan()) activation = 'auto';
         stopCamera(current);
-      }) : new Html5Qrcode('reader', {
+      }, () => photoEnabled && !sending ? photoEpoch : null) : new Html5Qrcode('reader', {
         formatsToSupport:[formats.EAN_8, formats.EAN_13], useBarCodeDetectorIfSupported:false
       });
       const camera = selectedDevice || { facingMode:'environment' };
@@ -302,7 +377,7 @@
         ...(selectedDevice ? {deviceId:{exact:selectedDevice}} : {facingMode:{ideal:'environment'}}),
         width:{ideal:1280}, height:{ideal:720}
       };
-      await current.reader.start(camera, { fps:10, disableFlip:true, qrbox:scanBox, videoConstraints }, code => {
+      await current.reader.start(camera, { fps:10, disableFlip:true, qrbox:scanBox, videoConstraints }, (code, evidence) => {
         if (!current.live || !canScan() || current.video?.paused ||
             !validJan(code) || codes.length >= 100) return;
         if (bookPrice(code)) {
@@ -315,8 +390,7 @@
         }
         if (held === code) return;
         current.priceWarning = '';
-        held = code;
-        add(code);
+        if (add(code,current.hd ? evidence : null,true)) held = code;
       });
     } catch (_) {
       clearTimeout(current.check);
@@ -366,13 +440,17 @@
     if (!codes.length) return;
     if (!sending) {
       sending = true;
+      const batch = { type:'jan-batch', nonce, codes:Object.freeze(codes.slice()) };
+      if (photoEnabled && photos.size) batch.photos = Object.freeze(Array.from(photos, ([jan,jpeg]) => Object.freeze({jan,jpeg})));
+      frozenBatch = Object.freeze(batch);
+      el('photoOff').disabled = true;
       el('start').hidden = true;
       syncCamera();
       render();
     }
     status('読み取り終了。登録画面へ戻っています。自動で戻らない場合は元のタブを開いてください。まだ登録されていません。');
     if (!hasCaller()) return status('元の画面に送信できません。下の一覧を確認してください。このタブを閉じないでください。');
-    try { caller.postMessage({ type:'jan-batch', nonce, codes }, origin); }
+    try { caller.postMessage(frozenBatch, origin); }
     catch (_) { return status('送信できませんでした。読み取り内容を再送してください。このタブを閉じないでください。'); }
     try { caller.focus(); } catch (_) { /* iOS may deny tab focus */ }
   };
@@ -385,7 +463,14 @@
     // A manual attempt also consumes the session's opportunity to auto-start.
     if (data.type === 'jan-start' && activation === 'waiting' && !sending) {
       activation = 'auto';
+      startAuthorized = true;
       syncCamera();
+      return;
+    }
+    if (data.type === 'jan-photo-optin' && startAuthorized && !everScanned && !sending && !photoOptIn) {
+      photoOptIn = photoEnabled = true;
+      el('photoOff').checked = false;
+      el('photoNote').hidden = false;
       return;
     }
     if (!sending || !codes.length || data.type !== 'jan-received') return;
@@ -393,6 +478,9 @@
     acknowledged = true;
     status('登録画面に読み取り内容を渡しました。まだ未登録です。自動で閉じない場合は、このタブを閉じて元の画面で登録を確定してください。');
     codes.length = 0;
+    photos.clear();
+    photoMissing.clear();
+    frozenBatch = null;
     el('list').replaceChildren();
     render();
     try { caller.focus(); } catch (_) {}

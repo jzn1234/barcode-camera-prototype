@@ -42,6 +42,10 @@
 <body>
   <h1>JAN 読み取り <span id="count">0 個</span></h1>
   <div id="reader"></div>
+  <section id="photoNote" hidden>
+    <small>バーコード周辺の読み取り画像も元の登録画面へ渡ります。写したくないものを避けてください。商品名やラベルを画面に入れてください（1回25種類まで）。同じ読み取り画像が取得できない場合はJANだけになります。</small>
+    <label style="display:block;font-size:14px"><input type="checkbox" id="photoOff"> 画像を渡さない（JANのみ）</label>
+  </section>
   <small>書籍は上段のISBNを読み取ってください。下段の価格コードは数えません。</small>
   <section id="cameraSettings" hidden>
     <label id="lensLabel" hidden>カメラ（ピントが合わない場合は切り替え）
@@ -64,11 +68,11 @@
     <button id="closeTab" hidden>このタブを閉じる</button>
   </section>
   <ol id="list" reversed></ol>
-  <p class="version">v0.1.2 · 2026-12-31 17:48 JST</p>
+  <p class="version">v0.1.3 · 2026-12-31 18:03 JST</p>
   <script src="html5-qrcode.min.js"></script>
-  <script src="zxing-reader.js?v=0.1.2"></script>
-  <script src="zxing-binary.js?v=0.1.2"></script>
-  <script src="hd-reader.js?v=0.1.2"></script>
-  <script src="camera.js?v=0.1.2"></script>
+  <script src="zxing-reader.js?v=0.1.3"></script>
+  <script src="zxing-binary.js?v=0.1.3"></script>
+  <script src="hd-reader.js?v=0.1.3"></script>
+  <script src="camera.js?v=0.1.3"></script>
 </body>
 </html>
