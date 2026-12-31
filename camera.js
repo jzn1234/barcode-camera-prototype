@@ -55,7 +55,7 @@
     finally { canvas.width=canvas.height=0; }
     return null;
   }
-  let held = '', sending = false, acknowledged = false, sentCount = 0, audio;
+  let held = '', duplicateCandidate = null, sending = false, acknowledged = false, sentCount = 0, audio;
   let session, activation = 'waiting', pageHidden = false, disconnected = false, selectedDevice = '', allowHD = true;
 
   function validJan(code) {
@@ -68,7 +68,10 @@
   const bookPrice = code => typeof code === 'string' && /^192\d{10}$/.test(code);
 
   function forgetPhotoIfUnused(code) {
-    if (!codes.includes(code)) { photos.delete(code); photoMissing.delete(code); }
+    if (!codes.includes(code)) {
+      photos.delete(code); photoMissing.delete(code);
+      if (duplicateCandidate === code) duplicateCandidate = null;
+    }
   }
 
   function groupQuantity(code, slot) {
@@ -141,6 +144,7 @@
     if (!ownerLabels || sending || event?.isTrusted !== true || slot === ownerSlot) return;
     ownerSlot = slot;
     ownerEpoch++;
+    duplicateCandidate = null;
     // The legacy library does not expose capture-time metadata. Stop its old
     // reader before any callbacks under a new owner can be accepted.
     const current = session;
@@ -154,7 +158,22 @@
   el('owner0').onclick = event => chooseOwner(0,event);
   el('owner1').onclick = event => chooseOwner(1,event);
 
+  // The existing role=status announces accepted reads to assistive technology.
+  // This short visual cue duplicates that message without double announcements.
+  let toastTimer;
+  function clearScanToast() {
+    clearTimeout(toastTimer);
+    el('scanToast').classList.remove('visible');
+  }
+  function showScanToast(message = '✓ スキャンしました') {
+    clearTimeout(toastTimer);
+    el('scanToast').textContent = message;
+    el('scanToast').classList.add('visible');
+    toastTimer = setTimeout(clearScanToast, 700);
+  }
+
   function render() {
+    if (duplicateCandidate && !codes.includes(duplicateCandidate)) duplicateCandidate = null;
     if (ownerLabels) {
       el('owner0').textContent=ownerLabels[0]; el('owner1').textContent=ownerLabels[1];
       el('owner0').setAttribute('aria-pressed',String(ownerSlot===0));
@@ -166,6 +185,12 @@
     el('count').textContent = (acknowledged ? sentCount : codes.length) + ' 個';
     el('edit').hidden = sending || !codes.length;
     el('more').disabled = codes.length >= 100;
+    el('duplicateHint').hidden = sending || !duplicateCandidate || !codes.length;
+    if (duplicateCandidate && codes.length) {
+      el('duplicateHint').textContent = '同じ商品を再検知しました。もう1個ある場合は「同じ商品 +1」を押してください。';
+      el('more').textContent = '同じ商品 +1' + (ownerLabels ? '（'+ownerLabels[ownerSlot]+'）' : '');
+    } else if (!ownerLabels) el('more').textContent = '同じ商品をもう1個';
+
     el('finishBar').hidden = !codes.length && !acknowledged;
     el('send').hidden = !codes.length || acknowledged;
     el('continue').hidden = sending || !codes.length || codes.length >= 100;
@@ -177,8 +202,9 @@
       : '終了して登録画面へ（' + codes.length + '個）';
   }
 
-  function add(code, evidence, fromScan = false) {
+  function add(code, evidence, fromScan = false, explicitRepeat = false) {
     if (sending || codes.length >= 100 || !validJan(code) || bookPrice(code)) return false;
+    const repeated = codes.includes(code);
     const needsPhoto = photoEnabled && fromScan && !photos.has(code) && !photoMissing.has(code);
     if (needsPhoto && photos.size + photoMissing.size >= MAX_PHOTOS) {
       status('写真付きで一度に読み取れるのは25種類までです。未読の商品はまだ数えていません。「終了して登録画面へ」を押してください。');
@@ -202,6 +228,7 @@
     const message = codes.length === 100 ? '100個読み取り済み（未登録）。終了して登録画面へ進んでください。'
       : code + (ownerLabels ? '（'+ownerLabels[ownerSlot]+'）' : '') + ' を読み取りました。続けてかざすか、終了して登録画面へ進んでください。';
     status(message + (captured ? '' : ' 周囲の写真は取得できませんでした。JANは読み取り済みです。'));
+    if (fromScan || explicitRepeat) showScanToast(repeated || explicitRepeat ? '✓ 同じ商品 +1' : '✓ スキャンしました');
     if (audio?.state === 'running') {
       const tone = audio.createOscillator(), gain = audio.createGain();
       tone.frequency.value = 880;
@@ -235,10 +262,21 @@
     status('次のバーコードをかざしてください。読み取り済みの商品はまだ登録されていません。');
     el('reader').scrollIntoView?.({block:'nearest'});
   };
-  el('more').onclick = () => add(codes[codes.length - 1]);
+  el('more').onclick = () => {
+    // Never silently change a stale "same product" action into another JAN.
+    if (duplicateCandidate && !codes.includes(duplicateCandidate)) {
+      duplicateCandidate = null;
+      status('この商品は一覧から削除済みです。対象の商品を読み取ってください。');
+      render();
+      return;
+    }
+    const code = duplicateCandidate || codes[codes.length - 1];
+    if (add(code,null,false,true)) status('同じ商品を1個追加しました（未登録）。');
+  };
   el('undo').onclick = () => {
     if (sending || !codes.length) return;
     const code = codes.pop();
+    if (!codes.includes(code) && duplicateCandidate === code) duplicateCandidate = null;
     if (ownerLabels) owners.pop();
     forgetPhotoIfUnused(code);
     status(code + ' を取り消しました。');
@@ -489,9 +527,21 @@
           }
           return;
         }
-        if (held === code) return;
+        if (held === code) {
+          // A decode miss isn't proof that the item left the camera. Avoid
+          // silently adding another unit when focus briefly drops.
+          if (codes.includes(code) && duplicateCandidate !== code) {
+            duplicateCandidate = code;
+            el('duplicateHint').hidden = false;
+            el('duplicateHint').textContent = '同じ商品を再検知しました。もう1個ある場合は「同じ商品 +1」を押してください。';
+            el('more').textContent = '同じ商品 +1' + (ownerLabels ? '（'+ownerLabels[ownerSlot]+'）' : '');
+          }
+          return;
+        }
         current.priceWarning = '';
+        duplicateCandidate = null;
         if (add(code,current.hd ? evidence : null,true)) held = code;
+        else render();
       });
     } catch (_) {
       clearTimeout(current.check);
@@ -533,14 +583,15 @@
     activation = 'manual';
     return startCamera();
   };
-  document.addEventListener('visibilitychange', syncCamera);
-  window.addEventListener('pagehide', () => { pageHidden = true; syncCamera(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clearScanToast(); syncCamera(); });
+  window.addEventListener('pagehide', () => { pageHidden = true; clearScanToast(); syncCamera(); });
   window.addEventListener('pageshow', () => { pageHidden = false; syncCamera(); });
 
   el('send').onclick = () => {
     if (!codes.length) return;
     if (!sending) {
       sending = true;
+      clearScanToast();
       const batch = { type:'jan-batch', nonce, codes:Object.freeze(codes.slice()) };
       if (ownerLabels) batch.owners = Object.freeze(owners.slice());
       if (photoEnabled && photos.size) batch.photos = Object.freeze(Array.from(photos, ([jan,jpeg]) => Object.freeze({jan,jpeg})));
@@ -595,6 +646,7 @@
     acknowledged = true;
     status('登録画面に読み取り内容を渡しました。まだ未登録です。自動で閉じない場合は、このタブを閉じて元の画面で登録を確定してください。');
     codes.length = 0;
+    duplicateCandidate = null;
     owners.length = 0;
     ownerLabels = null;
     el('ownerPanel').hidden=true;

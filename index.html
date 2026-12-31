@@ -40,6 +40,13 @@
     #finishBar small { text-align:center; font-size:13px }
     #send { min-height:56px; font-size:18px }
     #continue { min-height:42px; border:1px solid var(--line) }
+    #scanToast { position:fixed; z-index:10; top:calc(10px + env(safe-area-inset-top));
+      left:50%; transform:translateX(-50%); max-width:calc(100vw - 24px);
+      padding:9px 14px; border-radius:999px; color:#fff; background:#185a3b;
+      font-size:15px; font-weight:600; text-align:center; white-space:nowrap;
+      opacity:0; visibility:hidden; pointer-events:none; transition:opacity .1s ease }
+    #scanToast.visible { opacity:1; visibility:visible }
+    @media (prefers-reduced-motion:reduce) { #scanToast { transition:none } }
     .version { text-align:center; font-size:12px; opacity:.65; margin-top:20px }
     ol { margin:14px 0; padding:0; list-style-position:inside; font-variant-numeric:tabular-nums }
     li { border-top:1px solid var(--line); padding:9px 0 }
@@ -47,6 +54,7 @@
   </style>
 </head>
 <body>
+  <div id="scanToast" aria-hidden="true">✓ スキャンしました</div>
   <h1>JAN 読み取り <span id="count">0 個</span></h1>
   <section id="ownerPanel" hidden>
     <p>次に読み取る商品の持ち主</p>
@@ -68,6 +76,7 @@
   </section>
   <p id="status" role="status">呼び出し元の画面から開いてください。</p>
   <button id="start" class="primary" hidden>タップしてカメラを起動</button>
+  <p id="duplicateHint" role="status" hidden style="font-size:14px"></p>
   <div id="edit" hidden>
     <button id="undo">直前の読み取りを取消</button>
     <button id="more">同じ商品をもう1個</button>
@@ -79,11 +88,11 @@
     <button id="closeTab" hidden>このタブを閉じる</button>
   </section>
   <ol id="list" reversed></ol>
-  <p class="version">v0.1.4 · 2026-12-31 18:28 JST</p>
+  <p class="version">v0.1.5 · 2026-12-31 19:19 JST</p>
   <script src="html5-qrcode.min.js"></script>
-  <script src="zxing-reader.js?v=0.1.4"></script>
-  <script src="zxing-binary.js?v=0.1.4"></script>
-  <script src="hd-reader.js?v=0.1.4"></script>
-  <script src="camera.js?v=0.1.4"></script>
+  <script src="zxing-reader.js?v=0.1.5"></script>
+  <script src="zxing-binary.js?v=0.1.5"></script>
+  <script src="hd-reader.js?v=0.1.5"></script>
+  <script src="camera.js?v=0.1.5"></script>
 </body>
 </html>
