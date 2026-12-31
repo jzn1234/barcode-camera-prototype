@@ -79,13 +79,26 @@
           }
           this.context.drawImage(video,x,y,w,h,0,0,dw,dh);
           const thorough = this.misses % 5 === 4;
-          const results = await withDeadline(ZXingWASM.readBarcodes(this.context.getImageData(0,0,dw,dh),{
+          const image = this.context.getImageData(0,0,dw,dh);
+          const options = {
             formats:['EAN8','EAN13'], tryHarder:thorough, tryRotate:thorough,
             tryInvert:false, tryDownscale:false, maxNumberOfSymbols:1,minLineCount:2
-          }),3000);
+          };
+          const results = await withDeadline(ZXingWASM.readBarcodes(image,options),3000);
           if (this.cancelled) return;
-          const hit = results.find(result => result.isValid &&
+          let hit = results.find(result => result.isValid &&
             (result.format === 'EAN8' || result.format === 'EAN13'));
+          // If the decoder found the Japanese book's lower price symbol first,
+          // try finding its upper ISBN in the same frame. Other products keep
+          // the single-symbol fast path and no extra work.
+          if (hit?.format === 'EAN13' && /^192\d{10}$/.test(hit.text)) {
+            const more = await withDeadline(ZXingWASM.readBarcodes(image,{
+              ...options, tryHarder:true, maxNumberOfSymbols:3
+            }),3000);
+            if (this.cancelled) return;
+            hit = more.find(result => result.isValid && result.format === 'EAN13' &&
+              /^97[89]\d{10}$/.test(result.text)) || hit;
+          }
           if (hit) { this.misses=0; this.success(hit.text); }
           else this.misses++;
         }

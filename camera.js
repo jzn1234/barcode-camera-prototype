@@ -22,6 +22,10 @@
     return [...code].reverse().reduce((sum, n, i) => sum + n * (i % 2 ? 3 : 1), 0) % 10 === 0;
   }
 
+  // GS1 Japan: the lower publication barcode (192 + classification + price)
+  // identifies no individual title. Only the upper ISBN is an inventory item.
+  const bookPrice = code => typeof code === 'string' && /^192\d{10}$/.test(code);
+
   function render() {
     el('count').textContent = (acknowledged ? sentCount : codes.length) + ' 個';
     el('edit').hidden = sending || !codes.length;
@@ -37,7 +41,7 @@
   }
 
   function add(code) {
-    if (sending || codes.length >= 100 || !validJan(code)) return;
+    if (sending || codes.length >= 100 || !validJan(code) || bookPrice(code)) return;
     const row = document.createElement('li');
     row.textContent = code;
     el('list').prepend(row);
@@ -300,7 +304,17 @@
       };
       await current.reader.start(camera, { fps:10, disableFlip:true, qrbox:scanBox, videoConstraints }, code => {
         if (!current.live || !canScan() || current.video?.paused ||
-            held === code || !validJan(code) || codes.length >= 100) return;
+            !validJan(code) || codes.length >= 100) return;
+        if (bookPrice(code)) {
+          // Do not alter held, or alternating lower/upper codes would count a book twice.
+          if (current.priceWarning !== code) {
+            current.priceWarning = code;
+            status('書籍の下段（価格コード）は数えません。上段のISBN（978・979から始まるバーコード）をかざしてください。');
+          }
+          return;
+        }
+        if (held === code) return;
+        current.priceWarning = '';
         held = code;
         add(code);
       });
